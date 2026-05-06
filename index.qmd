@@ -1,0 +1,1069 @@
+---
+bibliography: bibliography.bib
+format:
+   revealjs:
+     css: style.css
+     incremental: false
+     slide-number: true
+     footer: "&copy; 2026 Eli Lilly and Company"
+     view-distance: 100
+     mobile-view-distance: 100
+extensions:
+  - jmbuhr/quarto-qrcode
+---
+
+##
+
+<style>
+.reveal .tiny {
+  display: inline-block;
+  font-size: 0.5em;
+  line-height: 1.0em;
+  vertical-align: top;
+}
+.reveal .medium {
+  display: inline-block;
+  font-size: 0.75em;
+  line-height: 1.5em;
+  vertical-align: top;
+}
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+</style>
+
+```{css, echo=FALSE}
+.reveal code {
+  max-height: 100% !important;
+}
+```
+
+<center>
+<br>
+<h3>{pmrm}: an R package for fitting progression models for repeated measures</h3>
+<img src="./images/logo.png" height="400px">
+<br>
+<h4>Will Landau, Lars Lau Raket, Kasper Kristensen</h4>
+</center>
+
+```{r, include = FALSE, echo = FALSE}
+set.seed(0)
+knitr::opts_chunk$set(
+  cache = FALSE,
+  comment = "#>",
+  echo = TRUE,
+  fig.width = 10,
+  fig.height = 5
+)
+library(dplyr)
+library(emmeans)
+library(ggplot2)
+library(mmrm)
+library(pmrm)
+library(tidyr)
+
+theme_clean <- theme_void(20) +
+  theme(
+    axis.title = element_text(),
+    axis.title.x = element_text(margin = margin(t = 10)),
+    axis.title.y = element_text(angle = 90, margin = margin(r = 10)),
+    axis.text = element_text(),
+    axis.line = element_line(color = "grey70"),
+    axis.ticks = element_line(color = "grey70"),
+    axis.ticks.length = unit(4, "pt"),
+    legend.title = element_text(),
+    legend.text = element_text(),
+    plot.margin = margin(10, 10, 10, 10)
+  )
+
+scale_common <- list(
+  scale_x_continuous(breaks = c(0, 12, 24, 36, 52, 64, 76), limits = c(-2, 95)),
+  scale_y_continuous(limits = c(0, 55), expand = expansion(mult = c(0, 0.05)))
+)
+```
+
+# Progression models for repeated measures (PMRMs)
+
+## Modeling progressive diseases {style="font-size: 0.7em;"}
+
+::: {.fragment}
+
+#### Mixed Models for Repeated Measures (MMRMs)
+
+* Popular longitudinal linear mixed model for continuous outcomes in clinical trials (@mallinckrodt2008, @mallinckrodt2017).
+* For certain estimands, can account for responses missing at random (MAR) without multiple imputation (@holzhauer2024).
+* Flexible but not powerful.
+
+:::
+
+::: {.fragment}
+
+#### Variations on MMRMs
+
+* Constrained longitudinal data analysis (cDLA) pools treatment and control at baseline (@dysken2014, @wang2022).
+* cLDA model with natural cubic splines (@donohue2023).
+
+:::
+
+::: {.fragment}
+
+#### Progression Models for Repeated Measures (PMRMs)
+
+* Nonlinear longitudinal models with interpretable parameters for disease progression (@raket2022).
+
+:::
+
+## Framing progressive diseases
+
+::: {.fragment}
+
+In progressive diseases, patients are expected to deteriorate over time. 
+
+:::
+
+<br>
+
+::: {.fragment}
+
+When deterioration cannot be reversed or cured, interventions on the disease aim to mitigate decline or slow progression.
+
+:::
+
+<br>
+
+::: {.fragment}
+
+Traditional statistical estimates may not capture the impact of a treatment on a patient's life.
+
+:::
+
+## MMRMs use discrete time (visits).
+
+```{r mmrm, echo = FALSE}
+n_per_arm <- 500
+weeks <- c(0, 12, 24, 36, 52, 64, 76)
+data <- tibble(
+  patient = factor(seq_len(2 * n_per_arm)),
+  group = rep(c("placebo", "treatment"), each = n_per_arm),
+  slope = rep(c(-0.5, -0.2), each = n_per_arm)
+) |>
+  expand_grid(week = weeks) |>
+  mutate(
+    visit = factor(week),
+    response = 50 + slope * week + rnorm(n(), 0, 25)
+  )
+```
+
+```{r, echo = FALSE}
+mmrm <- mmrm(response ~ group * visit + us(visit | patient), data = data) |>
+  emmeans(~ group | visit) |>
+  as.data.frame() |>
+  mutate(week = as.numeric(as.character(visit)))
+```
+
+```{r, echo = FALSE}
+ggplot(mmrm, aes(x = week, color = group)) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 2) +
+  geom_point(aes(y = emmean)) +
+  labs(x = "week", y = "response", color = "group") +
+  guides(color = guide_legend(reverse = TRUE)) +
+  scale_common +
+  theme_clean
+```
+
+## The effect depends on the visit.
+
+```{r effects, echo = FALSE}
+effects <- mmrm |>
+  select(week, group, emmean) |>
+  pivot_wider(names_from = group, values_from = emmean) |>
+  filter(week > 12) |>
+  mutate(diff = treatment - placebo)
+
+ggplot(mmrm, aes(x = week, color = group)) +
+  geom_segment(
+    data = effects,
+    aes(x = week + 1.5, xend = week + 1.5, y = placebo, yend = treatment),
+    color = "grey40",
+    linetype = "dashed",
+    linewidth = 0.4,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = effects,
+    aes(
+      x = week + 4,
+      y = (placebo + treatment) / 2,
+      label = sprintf("% .1f", diff)
+    ),
+    color = "grey30",
+    size = 5,
+    inherit.aes = FALSE
+  ) +
+  geom_point(aes(y = emmean)) +
+  labs(x = "week", y = "response", color = "group") +
+  guides(color = guide_legend(reverse = TRUE)) +
+  scale_common +
+  theme_clean
+```
+
+## Proportional decline PMRM
+
+```{r decline, echo = FALSE, results = "hide", eval = TRUE}
+library(pmrm)
+library(gganimate)
+fit <- pmrm_model_decline_proportional(
+  data = data,
+  outcome = "response",
+  time = "week",
+  patient = "patient",
+  visit = "visit",
+  arm = "group"
+)
+
+decline_marginals <- pmrm_marginals(fit) |>
+  rename(week = time, group = arm) |>
+  mutate(group = as.character(group))
+
+time_grid <- seq(0, 76, length.out = 100)
+spline_values <- fit$spline(time_grid)
+beta <- fit$estimates$beta[2]
+spline_start <- spline_values[1]
+spline_end <- tail(spline_values, 1)
+
+number_of_frames <- 60
+multipliers <- seq(1, 1 - beta, length.out = number_of_frames)
+
+animation_data <- bind_rows(lapply(seq_along(multipliers), function(i) {
+  bind_rows(
+    tibble(
+      week = time_grid,
+      response = spline_values,
+      group = "placebo",
+      frame = i
+    ),
+    tibble(
+      week = time_grid,
+      response = multipliers[i] * (spline_values - spline_start) + spline_start,
+      group = "treatment",
+      frame = i
+    )
+  )
+}))
+
+inner_point_week <- 44
+spline_at_inner_point <- fit$spline(inner_point_week)
+
+treatment_labels <- tibble(
+  frame = seq_along(multipliers),
+  multiplier = multipliers,
+  treatment_end = multipliers * (spline_end - spline_start) + spline_start,
+  placebo_end = spline_end,
+  placebo_at_inner_point = spline_at_inner_point,
+  treatment_at_inner_point = multipliers *
+    (spline_at_inner_point - spline_start) +
+    spline_start,
+  decline_label = sprintf("%.0f%% decline", multipliers * 100),
+  reduction_label = sprintf(
+    "Treatment reduced decline by %.0f%% relative to placebo.",
+    (1 - multipliers) * 100
+  ),
+  delta_label = sprintf(
+    "Δ = %.0f%%",
+    (1 - multipliers) * 100
+  )
+)
+
+plot <- ggplot(animation_data, aes(x = week, y = response, color = group)) +
+  geom_line(linewidth = 1) +
+  geom_errorbar(
+    data = decline_marginals,
+    aes(x = week, ymin = lower, ymax = upper, color = group),
+    width = 2,
+    alpha = 0.5,
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = decline_marginals,
+    aes(x = week, y = estimate, color = group),
+    alpha = 0.5,
+    size = 3,
+    inherit.aes = FALSE
+  ) +
+  annotate(
+    "segment",
+    x = 0,
+    xend = 76,
+    y = spline_start,
+    yend = spline_start,
+    linetype = "dashed",
+    color = "grey70"
+  ) +
+  annotate(
+    "text",
+    x = 78,
+    y = spline_end,
+    label = "100% decline",
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5
+  ) +
+  geom_text(
+    data = treatment_labels,
+    aes(x = 78, y = treatment_end, label = decline_label),
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5,
+    inherit.aes = FALSE
+  ) +
+  geom_segment(
+    data = treatment_labels,
+    aes(
+      x = 44,
+      xend = 44,
+      y = placebo_at_inner_point,
+      yend = treatment_at_inner_point
+    ),
+    color = "grey40",
+    linetype = "dashed",
+    linewidth = 0.4,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = treatment_labels,
+    aes(
+      x = 44,
+      y = (placebo_at_inner_point + treatment_at_inner_point) / 2,
+      label = sprintf("%.0f%%", (1 - multiplier) * 100)
+    ),
+    color = "grey30",
+    size = 5,
+    hjust = -0.3,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = treatment_labels,
+    aes(x = 0, y = 8, label = reduction_label),
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5,
+    inherit.aes = FALSE
+  ) +
+  annotate(
+    "text",
+    x = 78,
+    y = spline_start,
+    label = "0% decline",
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5
+  ) +
+  labs(x = "week", y = "response", color = "group") +
+  guides(color = guide_legend(reverse = TRUE)) +
+  scale_common +
+  theme_clean +
+  transition_manual(frame) +
+  ease_aes("cubic-in-out")
+
+callr::r(
+  function(plot, number_of_frames, gif_path) {
+    library(gganimate)
+    animation <- animate(
+      plot,
+      nframes = number_of_frames,
+      fps = 10,
+      end_pause = 10,
+      width = 2000,
+      height = 1000,
+      res = 200,
+      renderer = gifski_renderer()
+    )
+    anim_save(gif_path, animation)
+  },
+  args = list(
+    plot = plot,
+    number_of_frames = number_of_frames,
+    gif_path = "images/pmrm_decline.gif"
+  )
+)
+```
+
+```{r, echo = FALSE}
+knitr::include_graphics("images/pmrm_decline.gif")
+```
+
+## Proportional slowing PMRM
+
+```{r slowing, echo = FALSE, results = "hide", eval = TRUE}
+slowing_fit <- pmrm_model_slowing_proportional(
+  data = data,
+  outcome = "response",
+  time = "week",
+  patient = "patient",
+  visit = "visit",
+  arm = "group"
+)
+
+slowing_marginals <- pmrm_marginals(slowing_fit) |>
+  rename(week = time, group = arm) |>
+  mutate(group = as.character(group))
+
+slowing_beta <- slowing_fit$estimates$beta[2]
+slowing_spline_values <- slowing_fit$spline(time_grid)
+slowing_spline_start <- slowing_spline_values[1]
+slowing_spline_end <- tail(slowing_spline_values, 1)
+
+slowing_number_of_frames <- 60
+slowing_fractions <- seq(0, slowing_beta, length.out = slowing_number_of_frames)
+
+slowing_animation_data <- bind_rows(
+  lapply(seq_along(slowing_fractions), function(i) {
+    treatment_end_week <- 76 / max(1 - slowing_fractions[i], 0.01)
+    treatment_time_grid <- seq(0, treatment_end_week, length.out = 200)
+    bind_rows(
+      tibble(
+        week = time_grid,
+        response = slowing_spline_values,
+        group = "placebo",
+        frame = i
+      ),
+      tibble(
+        week = treatment_time_grid,
+        response = slowing_fit$spline(
+          treatment_time_grid * (1 - slowing_fractions[i])
+        ),
+        group = "treatment",
+        frame = i
+      )
+    )
+  })
+)
+
+slowing_inner_response <- 35
+slowing_inner_placebo_week <- uniroot(
+  function(w) slowing_fit$spline(w) - slowing_inner_response,
+  interval = c(0, 76)
+)$root
+
+slowing_labels <- tibble(
+  frame = seq_along(slowing_fractions),
+  fraction = slowing_fractions,
+  treatment_end = slowing_fit$spline(76 * (1 - slowing_fractions)),
+  inner_placebo_week = slowing_inner_placebo_week,
+  inner_treatment_week = slowing_inner_placebo_week /
+    pmax(1 - slowing_fractions, 0.01),
+  inner_response = slowing_inner_response,
+  reduction_label = sprintf(
+    "Treatment slowed progression by %.0f%% relative to placebo.",
+    slowing_fractions * 100
+  )
+)
+
+slowing_plot <- ggplot(
+  slowing_animation_data,
+  aes(x = week, y = response, color = group)
+) +
+  geom_line(linewidth = 1) +
+  geom_errorbar(
+    data = slowing_marginals,
+    aes(x = week, ymin = lower, ymax = upper, color = group),
+    width = 2,
+    alpha = 0.5,
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = slowing_marginals,
+    aes(x = week, y = estimate, color = group),
+    alpha = 0.5,
+    size = 3,
+    inherit.aes = FALSE
+  ) +
+  annotate(
+    "segment",
+    x = 0,
+    xend = 76,
+    y = slowing_spline_start,
+    yend = slowing_spline_start,
+    linetype = "dashed",
+    color = "grey70"
+  ) +
+  annotate(
+    "text",
+    x = 78,
+    y = slowing_spline_end - 2,
+    label = "0% slowing",
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5
+  ) +
+  annotate(
+    "text",
+    x = 78,
+    y = slowing_spline_start,
+    label = "100% slowing",
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    vjust = 0.5
+  ) +
+  geom_segment(
+    data = slowing_labels,
+    aes(
+      x = inner_placebo_week,
+      xend = inner_treatment_week,
+      y = inner_response,
+      yend = inner_response
+    ),
+    color = "grey40",
+    linetype = "dashed",
+    linewidth = 0.4,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = slowing_labels,
+    aes(
+      x = (inner_placebo_week + inner_treatment_week) / 2,
+      y = inner_response,
+      label = sprintf("%.0f%%", fraction * 100)
+    ),
+    color = "grey30",
+    size = 5,
+    vjust = -0.8,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = slowing_labels,
+    aes(
+      x = 0,
+      y = 5,
+      label = reduction_label
+    ),
+    color = "grey30",
+    size = 5,
+    hjust = 0,
+    inherit.aes = FALSE
+  ) +
+  labs(x = "week", y = "response", color = "group") +
+  guides(color = guide_legend(reverse = TRUE)) +
+  scale_x_continuous(breaks = c(0, 12, 24, 36, 52, 64, 76)) +
+  scale_y_continuous(limits = c(0, 55), expand = expansion(mult = c(0, 0.05))) +
+  coord_cartesian(xlim = c(-2, 95)) +
+  theme_clean +
+  transition_manual(frame) +
+  ease_aes("cubic-in-out")
+
+callr::r(
+  function(slowing_plot, slowing_number_of_frames, gif_path) {
+    library(gganimate)
+    animation <- animate(
+      slowing_plot,
+      nframes = slowing_number_of_frames,
+      fps = 10,
+      end_pause = 10,
+      width = 2000,
+      height = 1000,
+      res = 200,
+      renderer = gifski_renderer()
+    )
+    anim_save(gif_path, animation)
+  },
+  args = list(
+    slowing_plot = slowing_plot,
+    slowing_number_of_frames = slowing_number_of_frames,
+    gif_path = "images/pmrm_slowing.gif"
+  )
+)
+```
+
+```{r, echo = FALSE}
+knitr::include_graphics("images/pmrm_slowing.gif")
+```
+
+## PMRMs are nonlinear. {style="font-size: 0.75em;"}
+
+::: {.fragment}
+
+$\alpha_\text{placebo}(t)$: spline fitted to placebo response evaluated at time $t$.
+
+:::
+
+<br>
+
+::: {.fragment}
+
+#### Proportional decline PMRM:
+
+$$
+\begin{aligned}
+\alpha_\text{treatment}(t) - \alpha_\text{treatment}(0) = (\alpha_\text{placebo}(t) - \alpha_\text{placebo}(0)) \cdot (1 - \beta)
+\end{aligned}
+$$
+
+$\beta$ = reduction in decline since baseline (relative to placebo)
+
+:::
+
+<br>
+
+::: {.fragment}
+
+#### Proportional slowing PMRM:
+
+$$
+\begin{aligned}
+\alpha_\text{treatment}(t) = \alpha_\text{placebo}\left( t \cdot (1 - \beta) \right)
+\end{aligned}
+$$
+
+$\beta$ = slowing of disease progression since baseline (relative to placebo)
+
+:::
+
+::: {.fragment}
+
+<br>
+
+Non-proportional PMRMs use visit-specific $\beta_1, \ldots, \beta_J$.
+
+:::
+
+
+## PMRMs are difficult to fit. {style="font-size: 0.8em;"}
+
+Slow execution:
+
+```{r, eval = FALSE, echo = TRUE}
+library(nlme)
+system.time({
+  fitted_pmrm <- gnls(
+    model = custom_pmrm_formula,
+    data = clinical_data,
+    params = list(
+      v0 + v1 + v2 + v3 + v4 + v5 + v6 ~ 1,
+      as.formula(paste0('k ~ ', covariates, ' + 0')),
+      coefficient_formula
+    ),
+    correlation = corSymm(form = ~ as.numeric(visit_sequence) | USUBJID),
+    weights = varIdent(form = ~ 1 | visit_sequence),
+    start = start_coefficients,
+    control = gnlsControl(nlsTol = tolerance)
+  )
+})
+#>    user  system elapsed
+#> 513.851  99.188 491.208
+```
+
+Frequent errors:
+
+```{r, eval = FALSE, echo = TRUE}
+#> Error in gnls(model = custom_pmrm_formula, data = clinical_data, params = :
+#>   step halving factor reduced below minimum in NLS step
+```
+
+# {pmrm} R package
+
+## {pmrm} R package {style="font-size: 0.9em;"}
+
+<https://openpharma.github.io/pmrm>
+
+. . .
+
+Fits the decline and slowing PMRMs (proportional and non-proportional).
+
+. . .
+
+Runs fast and reliably thanks to the {RTMB} package by Kasper Kristensen.
+
+. . .
+
+* 200x speedup on real clinical data.
+* Divergences are rare.
+
+. . .
+
+Analyst-friendly interface with familiar S3 methods.
+
+. . .
+
+Part of CRAN and the [OpenPharma](https://github.com/openpharma) GitHub organization (like packages [`mmrm`](https://openpharma.github.io/mmrm), [`DoseFinding`](https://openpharma.github.io/DoseFinding), and [`RobinCar2`](https://openpharma.github.io/RobinCar2)).
+
+## Core interface
+
+![](./images/modeling-simulation.png)
+
+## Estimates and model comparison
+
+![](./images/estimates.png)
+
+## Visualization and prediction
+
+![](./images/visuals.png)
+
+## Features on the roadmap
+
+Likelihood ratio tests for model comparison (e.g. tests of non-proportionality).
+
+<br>
+
+Significance tests of individual decline/slowing parameters.
+
+<br>
+
+Allow arbitrary parameterization the decline/slowing parameters (not just proportional vs non-proportional). 
+
+
+## Simulating data {style="font-size: 0.8em;"}
+
+```{r}
+library(pmrm)
+data <- pmrm_simulate_slowing_proportional(
+  patients = 100,
+
+  # Visit times inform covariance matrix and default spline knots:
+  visit_times = c(0, 12, 24, 36, 52, 64, 76),
+
+  # Placebo mean response at each time point:
+  alpha = c(50, 44, 38, 32, 30, 28, 25),
+
+  # Slowing in placebo (always 0) and treatment arms, respectively:
+  beta = c(0, 0.3),
+
+  # Visit-specific residual standard deviations:
+  sigma = rep(3, 7),
+
+  # Latent parameters for residual correlations among visits:
+  rho = rep(1, 7 * (7 - 1) / 2),
+
+  # Standard deviation of observed times around scheduled visits:
+  tau = 3
+)
+```
+
+## Simulating data
+
+```{r}
+data
+```
+
+## Fitting a model
+
+```{r}
+fit <- pmrm_model_slowing_proportional(
+  data = data,
+  outcome = "y",
+  time = "t",
+  patient = "patient",
+  visit = "visit",
+  arm = "arm",
+  visit_times = c(0, 12, 24, 36, 52, 64, 76)
+)
+```
+
+## Model output
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+```{r}
+print(fit)
+```
+
+:::
+
+::: {.column width = "50%"}
+
+```{r, eval = FALSE}
+names(fit)
+```
+
+```{r, echo = FALSE}
+withr::with_options(
+  list(width = getOption("width") / 3),
+  print(names(fit))
+)
+```
+
+:::
+
+::::
+
+## Estimates
+
+```{r}
+pmrm_estimates(fit, parameter = "beta")
+```
+
+<br>
+
+```{r}
+pmrm_marginals(fit) |> head(n = 4)
+```
+
+## Visualization
+
+```{r}
+fit_plot <- plot(
+  fit,
+  show_data = FALSE,
+  show_predictions = TRUE,
+  show_marginals = TRUE,
+  facet = FALSE
+)
+```
+
+## Visualization
+
+```{r}
+fit_plot
+```
+
+## Validation
+
+. . .
+
+✅ {pmrm} recovers true parameters across a range of scenarios: <https://openpharma.github.io/pmrm/articles/validation.html>.
+
+<br>
+
+. . .
+
+✅ Full coverage unit testing with `testthat` to ensure:
+
+1. Simulations and post-processing are correct.
+2. Model output has the correct formatting.
+3. Regressions are caught early.
+
+# {RTMB}
+
+## About {RTMB} {style="font-size: 0.9em;"}
+
+::: {.fragment}
+
+An efficient toolkit for fitting complex statistical models in R (@kristensen2026).
+
+Developed by Kasper Kristensen at Danish Technical University.
+
+:::
+
+<br>
+
+::: {.fragment}
+
+Key features:
+
+✅  Fast, exact, high-order automatic differentiation
+
+✅  Fast flexible Laplace approximation of marginal likelihoods for models with many random effects.
+
+✅  Uses R's native syntax for model specification.
+
+:::
+
+## Tool stack highlights {style="font-size: 0.8em;"}
+
+:::: {.columns}
+
+::: {.column width="40%"}
+
+```{mermaid}
+%%| fig-width: 5
+%%| fig-height: 6
+%%{init: {"theme": "default", "themeVariables": {"fontSize": "40px"}, "flowchart": {"nodeSpacing": 30, "rankSpacing": 150, "padding": 20}} }%%
+graph BT
+  A["CppAD"] --> C
+  B["Matrix"] --> C
+  C["TMB"] --> D
+  D["RTMB"]
+```
+
+:::
+
+::: {.column width="60%"}
+
+{RTMB} = Native R syntax for {TMB} models (@kristensen2026).
+
+<br>
+
+{TMB} = Template Model Builder (@kristensen2016).
+
+<br>
+
+{CppAD} = automatic differentiation in C++, runs exact high-order derivatives (@bell2005).
+
+<br>
+
+{Matrix} = numerical linear algebra in R, including sparse matrices (@bates2025).
+
+:::
+
+::::
+
+## How to use {RTMB}
+
+#### Step 1: write minus log likelihood in R.
+
+$$
+\begin{aligned}
+y_1, \ldots, y_n \stackrel{\text{iid}}{\sim} \text{Normal}(\mu, \ \sigma^2)
+\end{aligned}
+$$
+
+```{r}
+library(RTMB)
+
+data <- ChickWeight
+
+objective <- function(parameters) {
+  # Optional: attach list elements to objective function environment:
+  getAll(parameters, data)
+
+  # Optional: decalre the response variable to enable extra RTMB features:
+  y <- OBS(weight)
+
+  # Calculate the minus log likelihood using R syntax:
+  -sum(dnorm(y, alpha + beta * Time, 1, log = TRUE))
+}
+```
+
+## How to use {RTMB}
+
+#### Step 2: Register the objective function with RTMB
+
+```{r}
+model <- MakeADFun(
+  func = objective,
+  parameters = list(alpha = 0, beta = 0),
+  silent = TRUE
+)
+```
+
+<br>
+
+#### Step 3: fit the model with any optimizer in R
+
+```{r}
+fit <- stats::nlminb(model$par, model$fn, model$gr)
+```
+
+## How to use {RTMB}
+
+#### Step 4: get convergence and parameter estimates
+
+```{r}
+fit$convergence # 0 indicates convergence
+```
+
+<br>
+
+```{r}
+report <- sdreport(model)
+unlist(as.list(report, "Est")) # parameter estimates
+```
+
+<br>
+
+```{r}
+unlist(as.list(report, "Std")) # standard errors
+```
+
+## Fit an equivalent Bayesian model {style="font-size: 0.85em;"}
+
+#### Optional: set priors in the objective function
+
+```{r}
+objective <- function(parameters) {
+  getAll(parameters, data)
+  y <- OBS(weight)
+
+  -sum(dnorm(y, alpha + beta * Time, 1, log = TRUE)) -
+    dnorm(alpha, 121, 100, log = TRUE) - # Optional prior on alpha
+    dnorm(beta, 0, 100, log = TRUE) # Optional prior on beta
+}
+```
+
+<br>
+
+#### Use {tmbstan} to fit the model.
+
+```{r}
+mcmc <- tmbstan::tmbstan(model, chains = 4, refresh = 0)
+posterior::summarize_draws(mcmc)
+```
+
+## Proportional slowing PMRM with {RTMB} {style="font-size: 0.8em;"}
+
+```{r}
+objective <- function(constants, parameters) {
+  getAll(parameters, constants)
+  y <- OBS(y)
+
+  # Spline fitted to placebo respones:
+  spline <- splinefun(x = spline_knots, y = alpha, method = "natural")
+
+  # Covariate adjustment with sparse matrices (Matrix R package):
+  adjustment <- (X %*% gamma) - sum(X_column_means * gamma)
+
+  # Vector of fitted responses:
+  mu <- spline((1 - beta[arm]) * time) + adjustment
+
+  # Unstructured covariance among visits:
+  sigma <- diag(exp(phi))
+  Sigma <- sigma %*% unstructured(n_visits)$corr(rho) %*% sigma
+
+  # Multivariate normal likelihood (on the minus log scale):
+  target <- 0
+  for (patient in seq_len(n_patients)) {
+    visits <- seq(to = patient * n_visits, length.out = n_visits)
+    target <- target - RTMB::dmvnorm(y[visits], mu[visits], Sigma, log = TRUE)
+  }
+  target
+}
+```
+
+## Full runnable example
+
+<br>
+
+ <https://wlandau.github.io/mbsw2026/example.R> 
+
+<br>
+
+`r length(readLines("example.R"))` lines of code
+
+# Recap
+
+## Recap
+
+. . .
+
+Progression models for repeated measures (PMRMs) provide meaningful estimates for patients.
+
+<br>
+
+. . .
+
+The {pmrm} package fits PMRMs robustly and efficiently.
+
+<br>
+
+. . .
+
+The backend package {RTMB} runs fast reliable models in native R syntax.
+
+## Slides: [wlandau.github.io/mbsw2026](https://wlandau.github.io/mbsw2026)
+
+<center>
+{{< qrcode https://wlandau.github.io/mbsw2026 width=500 height=500 >}}
+</center>
+
+## References {style="font-size: 0.5em;"}
+
