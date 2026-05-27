@@ -87,6 +87,30 @@ scale_common <- list(
 
 # Progression models for repeated measures (PMRMs)
 
+## Framing progressive diseases
+
+::: {.fragment}
+
+In progressive diseases, patients are expected to deteriorate over time. 
+
+:::
+
+<br>
+
+::: {.fragment}
+
+When deterioration cannot be reversed or cured, interventions on the disease aim to mitigate decline or slow progression.
+
+:::
+
+<br>
+
+::: {.fragment}
+
+Traditional statistical estimates may not capture the impact of a treatment on a patient's life.
+
+:::
+
 ## Modeling progressive diseases {style="font-size: 0.7em;"}
 
 ::: {.fragment}
@@ -113,30 +137,6 @@ scale_common <- list(
 #### Progression Models for Repeated Measures (PMRMs)
 
 * Nonlinear longitudinal models with interpretable parameters for disease progression (@raket2022).
-
-:::
-
-## Framing progressive diseases
-
-::: {.fragment}
-
-In progressive diseases, patients are expected to deteriorate over time. 
-
-:::
-
-<br>
-
-::: {.fragment}
-
-When deterioration cannot be reversed or cured, interventions on the disease aim to mitigate decline or slow progression.
-
-:::
-
-<br>
-
-::: {.fragment}
-
-Traditional statistical estimates may not capture the impact of a treatment on a patient's life.
 
 :::
 
